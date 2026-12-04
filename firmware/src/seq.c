@@ -94,7 +94,9 @@ static uint8_t midi_in_ch, midi_out_ch;
 static uint8_t midi_local_off, midi_cc_out, midi_pc_off, midi_bank, midi_rpn[2] = {127, 127};
 /* 1.0 (a comment from an EWI player), GLO > MIDI 2 > EWI: CC 2 (a breath controller) is the volume (as CC 11; 0
  * silent), 2 V+AT: and the aftertouch too (the MOD page's AT destination, the matrix's AT: the cutoff follows the
- * breath); 0 OFF: CC 2 ignored. (midi_breath: voice.c) */
+ * breath); 0 OFF: CC 2 ignored. (midi_breath: voice.c) GLO > MIDI 2 > EWICC: the CC the breath comes on, CC 2 (the
+ * default), CC 7 or CC 11 (EWIs such as the ENO M2 send it there), or ALL three; the CC picked is then the breath
+ * only (CC 7 no longer the sound's LEVEL, CC 11 no longer the expression), the others act as ever, CC 2 ignored */
 static volatile uint16_t midi_pc_req;
 static uint32_t trk_midi_ch(uint32_t i)    /* MIDI channel 0..15 of track i (keys -> MIDI out) */
 {
@@ -3073,6 +3075,13 @@ static int part_ctl_cc(track_t *t, uint32_t cc, uint32_t value)   /* 1: taken */
     if (p >= NPART)
         return 0;
     c = &part_ctl[p];
+    static const uint16_t EWI_CCS[4] = {1u << 2, 1u << 7, 1u << 11, 1u << 2 | 1u << 7 | 1u << 11};   /* (EWICC) */
+    if (midi_breath && cc < 16u && (EWI_CCS[midi_breath_cc & 3u] >> cc & 1u)) {
+        c->exoff = (uint8_t)(127u - value);           /* (1.0) the breath (GLO > MIDI 2 > EWI, EWICC) */
+        if (midi_breath > 1u)
+            c->at = (uint8_t)value;
+        return 1;
+    }
     switch (cc) {
     case 1: c->mw = (uint8_t)value; return 1;
     case 11:                                          /* (1.0) expression: the part's volume too (fx.c), as GM */
@@ -3080,11 +3089,7 @@ static int part_ctl_cc(track_t *t, uint32_t cc, uint32_t value)   /* 1: taken */
         c->exoff = (uint8_t)(127u - value);
         return 1;
     case 0: midi_bank = (uint8_t)value; return 1;
-    case 2:                                           /* (1.0) breath (GLO > MIDI 2 > EWI) */
-        if (midi_breath)
-            c->exoff = (uint8_t)(127u - value);
-        if (midi_breath > 1u)
-            c->at = (uint8_t)value;
+    case 2:                                           /* (1.0) breath: not the EWI's (above), ignored */
         return 1;    /* (1.0) bank select, MSB: the next program change's */
     case 101: case 100: midi_rpn[cc & 1u] = (uint8_t)value; return 1;   /* (1.0) RPN; NRPN: none selected */
     case 99: case 98: midi_rpn[0] = midi_rpn[1] = 127; return 1;
