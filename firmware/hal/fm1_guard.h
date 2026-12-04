@@ -85,16 +85,17 @@ static void fm1_guard_enable(uint32_t which)
     fm1__dbg_lock();
 }
 
-/* the PC limits again (after fm1_guard_enable): code may run in [lo0, hi0] and [lo1, hi1] (inclusive),
- * an instruction fetched outside both raises the exception (DBG_MSG bit 12). lo0 0: from the XIP's start
- * (fm1-dock hal/fm1_guard.h; Clipper: bt_midi.c opens window 0 up to BX's end before BX first runs) */
-static inline void fm1_guard_pc(uint32_t lo0, uint32_t hi0, uint32_t lo1, uint32_t hi1)
+/* the PC limits again (after fm1_guard_enable): window 0 [0x02000120, hi] (inclusive) instead of [.., _etext],
+ * window 1 the RAM code as fm1_guard_enable sets it; an instruction fetched outside both raises the exception
+ * (DBG_MSG bit 12). Clipper: bt_midi.c, to BX's end before BX first runs (fm1-dock hal/fm1_guard.h fm1_guard_pc) */
+static inline void fm1_guard_pc_to(uint32_t hi)
 {
+    volatile uint32_t rs = (uint32_t)(uintptr_t)_rt_start, re = (uint32_t)(uintptr_t)_rt_end;
     fm1__dbg_unlock();
-    FM1_PC_LIMIT0_L = lo0 ? lo0 : 0x02000120u;
-    FM1_PC_LIMIT0_H = hi0;
-    FM1_PC_LIMIT1_L = lo1;
-    FM1_PC_LIMIT1_H = hi1;
+    FM1_PC_LIMIT0_L = 0x02000120u;
+    FM1_PC_LIMIT0_H = hi;
+    FM1_PC_LIMIT1_L = re > rs ? rs : 0x02000120u;
+    FM1_PC_LIMIT1_H = re > rs ? re - 1u : hi;
     fm1__dbg_lock();
 }
 
