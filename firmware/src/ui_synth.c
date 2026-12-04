@@ -26,6 +26,7 @@ enum { X_LYMODE, X_LYSOUND, X_LYSPLIT, X_LYLEVEL, X_LYOCT, X_LYPAN, X_LYFILT, X_
        X_MIN, X_MOUT,                                  /* 1.0: GLO > MIDI, the instrument's channels (seq.c midi_in_ch) */
        X_MBEND, X_MLOCAL, X_MPROG, X_MCCO,             /* 1.0: the bend range (voice.c midi_bend), LOCAL, PROG, CC OUT */
        X_MBRTH,                                        /* 1.0: EWI (seq.c midi_breath) */
+       X_MBRCC,                                        /* EWICC: the breath's CC (voice.c midi_breath_cc) */
        X_COUNT };
 static void mseq_fill(struct track *t, uint32_t l, uint32_t f);
 static const char *const N_QFILL[] = {"--", "RAMP+", "RAMP-", "TRI", "SINE", "SQR", "RND", "FLAT", "INVRT", "SHIFT"};
@@ -48,7 +49,9 @@ static const char *const N_MBEND[25] = {"AUTO", "1", "2", "3", "4", "5", "6", "7
                                         "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24"};
 static const char *const N_MCCO[] = {"OFF", "CC"};   /* (5 characters a value: "IN+OUT" did not fit) */
 static const char *const N_MBRTH[] = {"OFF", "VOL", "V+AT"};
-_Static_assert(X_MIN == 50 && X_MOUT == 51 && X_MBEND == 52 && X_MCCO == 55 && X_MBRTH == 56, "params.c PAGES: MIDI's ids");
+static const char *const N_MBRCC[] = {"CC 2", "CC 7", "CC 11", "ALL"};
+_Static_assert(X_MIN == 50 && X_MOUT == 51 && X_MBEND == 52 && X_MCCO == 55 && X_MBRTH == 56 && X_MBRCC == 57,
+               "params.c PAGES: MIDI's ids");
 static param_desc_t xd_sound = {"SOUND", F_INT, 0, 0, 0, 0, 0};   /* (its range: the list's length, syn_desc) */
 static const param_desc_t XD[X_COUNT] = {
     [X_LYMODE] = PE("MODE", N_LYMODE, LY_OFF),
@@ -101,6 +104,7 @@ static const param_desc_t XD[X_COUNT] = {
     [X_MPROG] = PE("PROG", N_ONOFF, 1),
     [X_MCCO] = PE("SEND", N_MCCO, 0),
     [X_MBRTH] = PE("EWI", N_MBRTH, 0),       /* (a breath controller, CC 2) */
+    [X_MBRCC] = PE("EWICC", N_MBRCC, 0),     /* (the CC its breath comes on: 5 characters a label) */
     [X_FSTORE] = PE("STORE", N_GO, 0),
     [X_HPOS] = PD("UNDO", F_INT, -16, 0, 0),
     [X_HCMP] = PE("CMP", N_CMP, 0),
@@ -602,6 +606,7 @@ UI_SMALL static const param_desc_t *syn_desc(uint32_t id, int16_t **valp)
     case X_MPROG: xv[X_MPROG] = !midi_pc_off; *valp = &xv[X_MPROG]; break;
     case X_MCCO: xv[X_MCCO] = midi_cc_out != 0u; *valp = &xv[X_MCCO]; break;
     case X_MBRTH: xv[X_MBRTH] = (int16_t)(midi_breath % 3u); *valp = &xv[X_MBRTH]; break;
+    case X_MBRCC: xv[X_MBRCC] = (int16_t)(midi_breath_cc & 3u); *valp = &xv[X_MBRCC]; break;
     case X_QVAL:                                      /* (0.8) the selected step of the selected lane */
         xv[X_QVAL] = TSEL->ms[clamp(xv[X_QLANE], 1, 4) - 1][clamp(xv[X_QSTEP], 1, 16) - 1];
         *valp = &xv[X_QVAL];
@@ -770,6 +775,11 @@ UI_SMALL static void syn_changed(uint32_t id, int16_t *vp)
     case X_MBRTH:
         midi_breath = (uint8_t)clamp(*vp, 0, 2);
         part_ctl[0].exoff = 0;                        /* (full until the first breath; OFF: no cut left behind) */
+        settings_later = 1;
+        break;
+    case X_MBRCC:
+        midi_breath_cc = (uint8_t)clamp(*vp, 0, 3);
+        part_ctl[0].exoff = 0;                        /* (as EWI: full until the first breath on the new CC) */
         settings_later = 1;
         break;
     case X_QFILL:

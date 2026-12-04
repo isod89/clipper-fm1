@@ -15,6 +15,7 @@ They are settings of the FM-1: they stay after a power-off, whatever sound is lo
 | MIDI 2 | **PROG** | ON, OFF | Program changes load sounds (ON, the default) or are ignored. |
 | MIDI 2 | **SEND** | OFF, CC | CC: turning a knob sends the CC that sets it (the CCs below), so a DAW records the moves and plays them back. OFF (the default): nothing is sent. |
 | MIDI 2 | **EWI** | OFF, VOL, V+AT | For a breath controller (an EWI, a TEC, a Yamaha BC with an adapter) sending CC 2. VOL: the breath is the volume (0 silent, 127 as set). V+AT: the aftertouch too, so the MOD page's AT destination (CUT: the filter opens as you blow; VIB, WAH, TREM) and the matrix's AT source follow it. OFF (the default): CC 2 does nothing. Set the sound's VOICE to MONO or LEGATO, with a little GLIDE. |
+| MIDI 2 | **EWICC** | CC 2, CC 7, CC 11, ALL | The CC the breath comes on, with EWI on. CC 2 (the default) as before; CC 7 or CC 11 for EWIs that send it there (the ENO M2, many budget EWIs); ALL: any of the three. The CC picked is then the breath only (CC 7 no longer sets LEVEL, CC 11 no longer the expression); the others act as usual, and CC 2 does nothing. With EWI OFF, CC 7 and CC 11 act as usual whatever EWICC. |
 
 GLO > SYSTEM keeps the rest: **MIDI** (what goes out: the keys only, or the sequencer and arp too), **SYNC** (the clock: internal, USB, TRS), **IN** (NOTES, or CLOCK: the notes ignored). MENU > MIDI has **CLOCK OUT**. MENU > SYSTEM has **MPE**.
 
@@ -28,7 +29,7 @@ GLO > SYSTEM keeps the rest: **MIDI** (what goes out: the keys only, or the sequ
 | **Program change** | Loads the sound at that place of the PRESETS list: program 0 is the first factory sound. The favourites are not counted; the factory sounds come in the list's order (as SAVE > PRESETS shows them with the filter on ALL), then your user presets. With a bank (CC 0), program *p* of bank *b* is place *b* × 128 + *p*. |
 | CC 0 | Bank select (MSB) for the next program change. CC 32 (LSB) is ignored. |
 | CC 1 | Mod wheel: the MOD page's MW destination, and the matrix's MW source. |
-| CC 2 | Breath: with MIDI 2 > EWI, the volume (VOL) and the aftertouch (V+AT). |
+| CC 2 | Breath: with MIDI 2 > EWI, the volume (VOL) and the aftertouch (V+AT) (MIDI 2 > EWICC: CC 7, CC 11 or ALL instead). |
 | CC 5 | GLIDE. |
 | CC 6 | Data entry: with RPN 0 selected, the pitch bend range (1..24 semitones). |
 | CC 7 | LEVEL. |
@@ -70,12 +71,12 @@ Song position pointer, CC 65 (portamento on / off), CC 66 (sostenuto), NRPNs, MI
 
 ## Checking it on an FM-1
 
-1. GLO pressed until **MIDI**: IN CH, OUT, BEND, LOCAL. GLO again: **MIDI 2**: PROG, SEND, EWI.
+1. GLO pressed until **MIDI**: IN CH, OUT, BEND, LOCAL. GLO again: **MIDI 2**: PROG, SEND, EWI, EWICC.
 2. From a DAW or a controller, send program changes 0, 1, 2: the sounds of the list, in order; CC 0 = 1 then program 0: the 129th sound. PROG OFF: nothing changes.
 3. Hold a chord and move CC 11 down: the sound fades out; back up: as before.
 4. Hold a chord and send CC 123 (or press the DAW's panic button, often CC 120 / 123): the notes stop.
 5. RPN 0 = 12 (CC 101 0, CC 100 0, CC 6 12): the bend goes an octave. GLO > MIDI > BEND shows 12; set it back to AUTO.
 6. LOCAL OFF with the DAW's track sending back to Clipper: each key plays once, through the DAW.
 7. SEND = CC, record a DAW track's CCs, turn ENV's RELEASE and FX's sends: the DAW gets CC 72, 91, 94; play it back: the knobs' moves come back.
-8. With an EWI or a breath controller: MIDI 2 > EWI = VOL, VOICE LEGATO: blow softly, then hard: the note swells; EWI = V+AT and the MOD page's AT = CUT: the sound brightens as you blow.
+8. With an EWI or a breath controller: MIDI 2 > EWI = VOL, VOICE LEGATO: blow softly, then hard: the note swells; EWI = V+AT and the MOD page's AT = CUT: the sound brightens as you blow. An EWI that sends its breath on CC 7 or CC 11 (the ENO M2): set EWICC to that CC (or ALL).
 9. A DAW or a tool that asks for the identity (MIDI-OX, Bome SendSX, `amidi`) gets the reply above.

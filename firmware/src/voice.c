@@ -40,6 +40,8 @@ static int32_t lfo_wave(track_t *t, uint32_t ph)
 }
 
 static uint8_t midi_breath;                             /* (1.0) GLO > MIDI 2 > EWI (seq.c): 0 OFF, 1 VOL, 2 V+AT */
+static uint8_t midi_breath_cc;                          /* GLO > MIDI 2 > EWICC (seq.c): the breath's CC, 0 CC 2, 1 CC 7,
+                                                         * 2 CC 11, 3 ALL (any of the three) */
 /* (1.1, the EWI player again: "a soft note adds a second one, at full level") an EWI is a monophonic instrument and
  * its breath is the level: with EWI on, the instrument (and its LAYER) plays one note at a time, legato, whatever
  * the sound's VOICE (a note fingered over the last one moves it, no second voice); the notes' velocity is fixed
