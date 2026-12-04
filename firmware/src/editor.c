@@ -101,6 +101,9 @@ UI_SMALL static void ed_pack7(const uint8_t *p, uint32_t n)      /* pack7: a top
         n -= k;
     }
 }
+#ifndef FELUCCA_BLE
+#define FELUCCA_BLE 0
+#endif
 static uint8_t ed_smp_buf[512] __attribute__((aligned(4)));
 static uint8_t ed_smp_open[SMP_USER_SLOTS];        /* SMP_BEGIN done, END not yet: WRITE / END may act */
 UI_SMALL static uint32_t ed_smp_slot(uint32_t k) { return SMP_USER_OFF(k); }
@@ -891,7 +894,10 @@ UI_SMALL static void ed_handle(const uint8_t *f, uint32_t n)   /* f: the bytes b
         uint32_t rc;
         if (na < 1u || a[0] >= SMP_USER_SLOTS || !flash_ok)
             return;
-        rc = ed_smp_erase(a[0], cmd == ED_SMP_ERASE) ? 1u : 0u;
+        if (FELUCCA_BLE && a[0] == 3u)
+            rc = 1u;                                       /* (BLE) USR4 lies over the radio's calibration: never */
+        else
+            rc = ed_smp_erase(a[0], cmd == ED_SMP_ERASE) ? 1u : 0u;
         ed_smp_open[a[0]] = (uint8_t)(cmd == ED_SMP_BEGIN && !rc);
         ed_b(a[0]);
         ed_b(rc);

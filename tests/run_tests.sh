@@ -121,6 +121,10 @@ $SYN -o "$OUT/clipper_ui_test" tests/clipper_ui_test.c -lm
 run "Clipper synth: HOME, presets, keys, pages, one track, MIDI omni, no drums / song" "$OUT/clipper_ui_test" "$OUT/clipper"
 $SYN -o "$OUT/ewi_cc_test" tests/ewi_cc_test.c -lm
 run "Clipper synth: GLO > MIDI 2 > EWICC kept with the settings (flash, a power-on, a record of before)" "$OUT/ewi_cc_test"
+for b in 0 1; do
+    $CCS -DFELUCCA_BLE=$b -Ifirmware/hal -o "$OUT/ble_guard_test$b" tests/ble_guard_test.c
+    run "BLE (FELUCCA_BLE=$b): the radio's calibration 0xE7000..0xE9FFF never writable, the BLE unit's place" "$OUT/ble_guard_test$b"
+done
 $SYN -o "$OUT/clipper_hold_test" tests/hold_rec_test.c -lm
 run "Clipper synth (SLOOP 2.8.3): a note held under others, POLY and UNI2, live / recorded / overdub / free take, MIDI burst" "$OUT/clipper_hold_test"
 $SYN -o "$OUT/knob_walk_test" tests/knob_walk_test.c -lm

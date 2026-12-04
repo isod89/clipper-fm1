@@ -40,6 +40,9 @@
 #ifndef FELUCCA_CDC
 #define FELUCCA_CDC 1            /* USB CDC-ACM serial console */
 #endif
+#ifndef FELUCCA_BLE
+#define FELUCCA_BLE 0            /* BLE-MIDI central (ble/bx.h): connects to a BLE-MIDI controller (an EWI); 0: no radio code */
+#endif
 #ifndef FELUCCA_UAC                      /* (before usb.c: it defaults to 0) */
 #define FELUCCA_UAC 1            /* USB audio input: the master output, 16-bit stereo 44.1 kHz (usb.c, after Felucca 1.0) */
 #endif
