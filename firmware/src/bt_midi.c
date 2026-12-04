@@ -81,7 +81,16 @@ static void bt_set(uint32_t mode)               /* the main loop (the knob) */
         if (cpu1_state == CPU1_OK)
             return;                             /* (2CORE: never with the second core running) */
 #endif
+        {   /* BX runs from XIP above _etext: the PC limit (fm1_guard.h, set at boot to [0x02000120, _etext]) would
+             * trap its first instruction (FELUCCA CRASH vec 1, DBG 0x1000, PC in BX). Window 0 to BX's end, window 1
+             * the RAM code as before; until power-off (the second core never restarts it: 2CORE above) */
+            uint32_t rs = (uint32_t)(uintptr_t)_rt_start, re = (uint32_t)(uintptr_t)_rt_end;
+            fm1_guard_pc(0, BX_XIP + BX_SIZE - 1u, re > rs ? rs : 0x02000120u, re > rs ? re - 1u : BX_XIP + BX_SIZE - 1u);
+        }
+        fm1_guard_unlock_top();                 /* BX attaches its two vectors: the write limit over the vector table
+                                                 * (fm1_guard.h, locked at boot) faulted fm1-dock's HX (dock.c ble_start) */
         bt_api->init(&bt_host, bt_kept, bootguard.failed);
+        fm1_guard_lock_top();                   /* (bx_init masks the interrupts around the attach itself) */
         bt_started = 1;
     }
     bt_api->set(bt_mode);

@@ -85,6 +85,19 @@ static void fm1_guard_enable(uint32_t which)
     fm1__dbg_lock();
 }
 
+/* the PC limits again (after fm1_guard_enable): code may run in [lo0, hi0] and [lo1, hi1] (inclusive),
+ * an instruction fetched outside both raises the exception (DBG_MSG bit 12). lo0 0: from the XIP's start
+ * (fm1-dock hal/fm1_guard.h; Clipper: bt_midi.c opens window 0 up to BX's end before BX first runs) */
+static inline void fm1_guard_pc(uint32_t lo0, uint32_t hi0, uint32_t lo1, uint32_t hi1)
+{
+    fm1__dbg_unlock();
+    FM1_PC_LIMIT0_L = lo0 ? lo0 : 0x02000120u;
+    FM1_PC_LIMIT0_H = hi0;
+    FM1_PC_LIMIT1_L = lo1;
+    FM1_PC_LIMIT1_H = hi1;
+    fm1__dbg_lock();
+}
+
 /* the PC limits apply to the second core too, and it starts in the chip's ROM (found by Melodee's
  * dual-core work: DBG bit 10, c1_pc_limit_err_r): open them while it starts, then
  * fm1_guard_enable(FM1_GUARD_PC) again (X0X, hal/fm1_guard.h) */
