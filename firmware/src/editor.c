@@ -749,6 +749,9 @@ UI_SMALL static int ed_backup(uint32_t cmd, const uint8_t *a, uint32_t na)   /* 
 #if CLIPPER_SYNTH
 #include "editor_fmx.c"                               /* v12 (Clipper 0.6): the FMX patches (90..92) */
 #endif
+#if FELUCCA_BLE
+#include "editor_bx.c"                                /* installing BX, the BLE-MIDI central (100..102) */
+#endif
 
 UI_SMALL static void ed_handle(const uint8_t *f, uint32_t n)   /* f: the bytes between F0 and F7 */
 {
@@ -776,6 +779,12 @@ UI_SMALL static void ed_handle(const uint8_t *f, uint32_t n)   /* f: the bytes b
         ed_send();
         return;
     }
+#if FELUCCA_BLE
+    if (ed_bx_handle(cmd, a, na)) {                        /* BX's install (bt_midi.c) */
+        ed_send();
+        return;
+    }
+#endif
 #if CLIPPER_SYNTH
     if (ed_fmx_handle(cmd, a, na) || ed_mseq_handle(cmd, a, na)) {   /* v12: the FMX patches; v13: the MOD SEQ */
         ed_send();

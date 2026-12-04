@@ -14,6 +14,7 @@
 MEMORY
 {
     XIP    (rx)  : ORIGIN = 0x02000120, LENGTH = 0x8DFBC
+    BX     (rx)  : ORIGIN = 0x020E6000, LENGTH = 0xF000   /* flash 0xEA000: the BLE-MIDI central (src/ble/bx.h) */
     RAMTEXT (rwx): ORIGIN = 0x01C00000, LENGTH = 0x7F00
     RAM    (rwx) : ORIGIN = 0x01C08000, LENGTH = 96K
     POOL   (rw)  : ORIGIN = 0x01C20000, LENGTH = 0x54000
@@ -21,6 +22,11 @@ MEMORY
 }
 SECTIONS
 {
+    /* BX (FELUCCA_BLE, src/ble/bx.h): its header first, its code and constants, apart from the app's image (installed
+     * apart: tools/bx_install.py); its .data loaded behind them, copied by BX itself (the app's start copies only its
+     * own); its .bss, .noinit and .ram_text are the app's sections. Empty in a build without it. Before .text, so
+     * bx.o's code goes here */
+    .bx : { KEEP(*(.bx_head)) *bx.o(.text* .rodata*) . = ALIGN(4); } > BX
     .text : { KEEP(*(.text.crt0)) *(.text*) *(.rodata*) . = ALIGN(4); _etext = .; } > XIP
     .ram_text : { _rt_start = .; KEEP(*(.ram_text*)) . = ALIGN(4); } > RAMTEXT AT > XIP
     _rt_load = LOADADDR(.ram_text);
@@ -32,6 +38,9 @@ SECTIONS
     .lowram (NOLOAD) : { . = ALIGN(8); _lr_start = .; *(.bss.c1stack) *(.lowram*) . = ALIGN(4); _lr_end = .; } > RAMTEXT
     .data : { . = ALIGN(4); _data_start = .; *(.data*) *(.sdata*) . = ALIGN(4); _data_end = .; } > RAM AT > XIP
     _data_load = LOADADDR(.data);
+    .bx_data : { . = ALIGN(4); _bx_data_start = .; *bx.o(.data* .sdata*) . = ALIGN(4); _bx_data_end = .; } > RAM AT > BX
+    _bx_data_load = LOADADDR(.bx_data);
+    _bx_end = LOADADDR(.bx_data) + SIZEOF(.bx_data);
     .bss (NOLOAD) : { _bss_start = .; *(.bss*) *(.sbss*) *(COMMON) . = ALIGN(4); _bss_end = .; } > RAM
     .pool (NOLOAD) : { _pool_start = .; *(.pool*) . = ALIGN(4); _pool_end = .; } > POOL
     /* (SLOOP 2.8.3) .noinit.c1bar (fm1_cpu1.h, one core until power-off) after the others: none of them moves */

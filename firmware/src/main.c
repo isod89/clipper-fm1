@@ -99,8 +99,12 @@ void fm1_timer5_irq(void)
         t5_nested_ticks += fm1_ticks() - t0;
         return;
     }
-    if (owed & 1u)
+    if (owed & 1u) {
         usb_poll();
+#if FELUCCA_BLE
+        bt_poll();                              /* BLE-MIDI in (bt_midi.c): the same ring as USB's, the same producer */
+#endif
+    }
 #if FELUCCA_UART
     if (owed & 2u)
         uart_midi_poll();
@@ -338,6 +342,9 @@ static void fm1_main(void)
         }
 #if FELUCCA_CDC
         cdc_task();
+#endif
+#if FELUCCA_BLE
+        bt_main();                                      /* GLO > BT: the scan, the connection (bt_midi.c) */
 #endif
         felucca_dbg.ui_frames++;
         felucca_dbg.page = ui.page;

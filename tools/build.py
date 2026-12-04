@@ -20,6 +20,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -178,30 +179,61 @@ def build_loader():
 
 # ---- app
 
+BX_XIP = 0x020E6000                 # firmware/src/ble/bx.h BX_AT (flash 0xEA000): the BLE-MIDI central, a unit of its own
+BX_SIZE = 0xF000
+
+
+def ble_on():
+    return os.environ.get("FELUCCA_BLE") == "1"
+
+
+def build_id():
+    # FELUCCA_BLE: the app and BX of one build carry the same id (bx.h build): the app calls only a BX of its own
+    # build (BX's RAM is the app's). The sources and the flags, so the same tree builds the same id
+    h = hashlib.sha256()
+    for f in sorted([*FW.rglob("*.c"), *FW.rglob("*.h"), *FW.rglob("*.S"), FW / "app.ld"]):
+        h.update(str(f.relative_to(SRC)).encode() + b"\0" + f.read_bytes())
+    for k in sorted(os.environ):
+        if k.startswith("FELUCCA_") or k == "NVOICE":
+            h.update(f"{k}={os.environ[k]}".encode())
+    h.update(f"{PRODUCT} {VERSION}".encode())
+    return int.from_bytes(h.digest()[:4], "little") or 1
+
+
 def build_app():
     flags = [*CFLAGS, "-Ifirmware/hal", "-Ifirmware/src", "-Ibuild/gen"]
-    for flag in ("FELUCCA_FLASH", "FELUCCA_OTA", "FELUCCA_OTA_DRYRUN", "FELUCCA_CDC", "FELUCCA_UART",
+    for flag in ("FELUCCA_FLASH", "FELUCCA_OTA", "FELUCCA_OTA_DRYRUN", "FELUCCA_CDC", "FELUCCA_UART", "FELUCCA_BLE",
                  "FELUCCA_ICONS", "FELUCCA_SLICE", "FELUCCA_CPU1", "NVOICE"):   # (Clipper: NVOICE=12 ./build.sh, the CPU trials)
         v = os.environ.get(flag)    # unset: the default in firmware/src/felucca.c
         if v in ("0", "1") or (flag == "NVOICE" and v in ("8", "12", "16")):
             flags.append(f"-D{flag}={v}")
     flags.append(f'-DFELUCCA_ID="{PRODUCT}"')
+    bx_objs = []
+    if ble_on():
+        flags.append(f"-DFELUCCA_BUILD_ID={build_id():#x}u")
+        shutil.copy(FW / "hal" / "ble_rf_tables_v15.h", GEN / "ble_rf_tables.h")   # (hal/fm1_ble_rf.h includes it)
+        bx_objs = [OUT / "bx.o"]
     if VERSION:
         flags.append(f'-DFELUCCA_VERSION="{VERSION}"')
     tc_all(("cc", "-c", FW / "crt0.S", "-o", OUT / "crt0.o"),
            ("cc", "-c", FW / "hal" / "fm1_vec.S", "-o", OUT / "fm1_vec.o"),
            ("cc", "-c", FW / "hal" / "fm1_isr.S", "-o", OUT / "fm1_isr.o"),
            ("cc", "-c", FW / "hal" / "fm1_cpu1.S", "-o", OUT / "fm1_cpu1.o"),
-           ("cc", *flags, "-c", FW / "src" / "felucca.c", "-o", OUT / "felucca.o"))
+           ("cc", *flags, "-c", FW / "src" / "felucca.c", "-o", OUT / "felucca.o"),
+           *([("cc", *flags, "-Ifirmware/src/ble", "-c", FW / "src" / "ble" / "bx.c", "-o", OUT / "bx.o")]
+             if bx_objs else []))
     elf = OUT / "felucca.elf"
     tc("pi32v2/bin/ld", "-T", FW / "app.ld", OUT / "crt0.o", OUT / "fm1_vec.o", OUT / "fm1_isr.o",
-       OUT / "fm1_cpu1.o", OUT / "felucca.o", "-o", elf)
-    for sect in ("text.bin", "data.bin", "ramtext.bin", "c1text.bin"):
+       OUT / "fm1_cpu1.o", OUT / "felucca.o", *bx_objs, "-o", elf)
+    for sect in ("text.bin", "data.bin", "ramtext.bin", "c1text.bin", "bx_text.bin", "bx_data.bin", "bx.bin"):
         (OUT / sect).unlink(missing_ok=True)
     *_, syms, dis, rt = tc_all(("common/bin/objcopy", "-O", "binary", "-j", ".text", elf, OUT / "text.bin"),
                                ("common/bin/objcopy", "-O", "binary", "-j", ".data", elf, OUT / "data.bin"),
                                ("common/bin/objcopy", "-O", "binary", "-j", ".ram_text", elf, OUT / "ramtext.bin"),
                                ("common/bin/objcopy", "-O", "binary", "-j", ".c1_text", elf, OUT / "c1text.bin"),
+                               *([("common/bin/objcopy", "-O", "binary", "-j", ".bx", elf, OUT / "bx_text.bin"),
+                                  ("common/bin/objcopy", "-O", "binary", "-j", ".bx_data", elf, OUT / "bx_data.bin")]
+                                 if bx_objs else []),
                                ("common/bin/objdump", "-t", elf),
                                ("common/bin/objdump", "-d", elf),
                                ("common/bin/objdump", "-d", "-j", ".ram_text", elf))
@@ -224,6 +256,15 @@ def build_app():
             img += blob
     img += b"\xff" * (-len(img) % 4)
     (OUT / "felucca.bin").write_bytes(img)
+    if bx_objs:                      # BX: its header's size and CRC (src/ble/bx.h; zlib's CRC, as bt_midi.c checks it)
+        bx = bytearray((OUT / "bx_text.bin").read_bytes())
+        if (OUT / "bx_data.bin").exists():
+            bx += b"\xff" * (symv("_bx_data_load") - BX_XIP - len(bx)) + (OUT / "bx_data.bin").read_bytes()
+        if symv("bx_head") != BX_XIP or symv("_bx_end") != BX_XIP + len(bx) or len(bx) > BX_SIZE:
+            raise SystemExit(f"BX: {len(bx)} B, header at {symv('bx_head'):#x}, end {symv('_bx_end'):#x}: not as bx.h")
+        struct.pack_into("<II", bx, 4, len(bx), zlib.crc32(bytes(bx[16:])))
+        (OUT / "bx.bin").write_bytes(bx)
+        print(f"bx       {OUT / 'bx.bin'}  {len(bx)} B of {BX_SIZE}, build {build_id():#010x}")
     return bytes(img), syms, dis, rt
 
 

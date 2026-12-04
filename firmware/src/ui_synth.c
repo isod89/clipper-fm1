@@ -27,6 +27,7 @@ enum { X_LYMODE, X_LYSOUND, X_LYSPLIT, X_LYLEVEL, X_LYOCT, X_LYPAN, X_LYFILT, X_
        X_MBEND, X_MLOCAL, X_MPROG, X_MCCO,             /* 1.0: the bend range (voice.c midi_bend), LOCAL, PROG, CC OUT */
        X_MBRTH,                                        /* 1.0: EWI (seq.c midi_breath) */
        X_MBRCC,                                        /* EWICC: the breath's CC (voice.c midi_breath_cc) */
+       X_BT, X_BTST,                                   /* GLO > BT (FELUCCA_BLE, bt_midi.c): the BLE-MIDI central */
        X_COUNT };
 static void mseq_fill(struct track *t, uint32_t l, uint32_t f);
 static const char *const N_QFILL[] = {"--", "RAMP+", "RAMP-", "TRI", "SINE", "SQR", "RND", "FLAT", "INVRT", "SHIFT"};
@@ -50,7 +51,15 @@ static const char *const N_MBEND[25] = {"AUTO", "1", "2", "3", "4", "5", "6", "7
 static const char *const N_MCCO[] = {"OFF", "CC"};   /* (5 characters a value: "IN+OUT" did not fit) */
 static const char *const N_MBRTH[] = {"OFF", "VOL", "V+AT"};
 static const char *const N_MBRCC[] = {"CC 2", "CC 7", "CC 11", "ALL"};
-_Static_assert(X_MIN == 50 && X_MOUT == 51 && X_MBEND == 52 && X_MCCO == 55 && X_MBRTH == 56 && X_MBRCC == 57,
+#if FELUCCA_BLE
+static const char *const N_BT[] = {"OFF", "ON", "NEW"};   /* (bt_midi.c: BX_OFF BX_ON BX_NEW) */
+static const char *const N_BTST[] = {"OFF", "NOCAL", "HELD", "SCAN", "CONN", "READY", "PAIR", "NO BX", "2CORE"};
+static void bt_set(uint32_t mode);             /* (bt_midi.c) */
+static uint32_t bt_state(void);
+static uint8_t bt_mode;
+#endif
+_Static_assert(X_MIN == 50 && X_MOUT == 51 && X_MBEND == 52 && X_MCCO == 55 && X_MBRTH == 56 && X_MBRCC == 57 &&
+               X_BT == 58 && X_BTST == 59,
                "params.c PAGES: MIDI's ids");
 static param_desc_t xd_sound = {"SOUND", F_INT, 0, 0, 0, 0, 0};   /* (its range: the list's length, syn_desc) */
 static const param_desc_t XD[X_COUNT] = {
@@ -104,7 +113,11 @@ static const param_desc_t XD[X_COUNT] = {
     [X_MPROG] = PE("PROG", N_ONOFF, 1),
     [X_MCCO] = PE("SEND", N_MCCO, 0),
     [X_MBRTH] = PE("EWI", N_MBRTH, 0),       /* (a breath controller, CC 2) */
-    [X_MBRCC] = PE("EWICC", N_MBRCC, 0),     /* (the CC its breath comes on: 5 characters a label) */
+    [X_MBRCC] = PE("EWICC", N_MBRCC, 0),
+#if FELUCCA_BLE
+    [X_BT] = PE("BT", N_BT, 0),                     /* (OFF at every power-on: never kept) */
+    [X_BTST] = PE("STATE", N_BTST, 0),             /* (shows bt_state; turning it does nothing) */
+#endif     /* (the CC its breath comes on: 5 characters a label) */
     [X_FSTORE] = PE("STORE", N_GO, 0),
     [X_HPOS] = PD("UNDO", F_INT, -16, 0, 0),
     [X_HCMP] = PE("CMP", N_CMP, 0),
@@ -607,6 +620,10 @@ UI_SMALL static const param_desc_t *syn_desc(uint32_t id, int16_t **valp)
     case X_MCCO: xv[X_MCCO] = midi_cc_out != 0u; *valp = &xv[X_MCCO]; break;
     case X_MBRTH: xv[X_MBRTH] = (int16_t)(midi_breath % 3u); *valp = &xv[X_MBRTH]; break;
     case X_MBRCC: xv[X_MBRCC] = (int16_t)(midi_breath_cc & 3u); *valp = &xv[X_MBRCC]; break;
+#if FELUCCA_BLE
+    case X_BT: xv[X_BT] = (int16_t)(bt_mode % 3u); *valp = &xv[X_BT]; break;
+    case X_BTST: xv[X_BTST] = (int16_t)(bt_state() % NELEM(N_BTST)); *valp = &xv[X_BTST]; break;
+#endif
     case X_QVAL:                                      /* (0.8) the selected step of the selected lane */
         xv[X_QVAL] = TSEL->ms[clamp(xv[X_QLANE], 1, 4) - 1][clamp(xv[X_QSTEP], 1, 16) - 1];
         *valp = &xv[X_QVAL];
@@ -782,6 +799,13 @@ UI_SMALL static void syn_changed(uint32_t id, int16_t *vp)
         part_ctl[0].exoff = 0;                        /* (as EWI: full until the first breath on the new CC) */
         settings_later = 1;
         break;
+#if FELUCCA_BLE
+    case X_BT:
+        bt_set((uint32_t)clamp(*vp, 0, 2));           /* (not kept: OFF at power-on) */
+        break;
+    case X_BTST:
+        break;                                        /* (read only: syn_desc shows bt_state) */
+#endif
     case X_QFILL:
         mseq_fill(TSEL, (uint32_t)clamp(xv[X_QLANE], 1, 4) - 1u, (uint32_t)clamp(*vp, 0, QF_N - 1));
         ui.force = 1;
