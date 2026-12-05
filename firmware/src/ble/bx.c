@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* BX (bx.h): Optimist's BLE stack (ble_stack.c, ble_vm.c; w0ts/optimist) as a BLE-MIDI central, and the glue around it,
+/* BX (bx.h): Optimist's BLE stack as fm1-base 03094bd carries it (ble_stack.c, ble_vm.c) as a BLE-MIDI central, and the glue around it,
  * after fm1-dock's hx.c (the unit, its header, the rings) and Optimist's io/midi/midi_ble.c, ble_devices.c and
  * ble_connect.c (the scan, connecting out), cut down to what an EWI needs:
- *   ON    the radio started (once per boot, only with the stored trims, never on a boot after a failed one), the scan
+ *   ON    the radio started (once per boot, its calibration measured then, never on a boot after a failed one), the scan
  *         on: the BLE-MIDI devices heard go into Optimist's scan table. LAST (kept by the app with its settings) is
  *         connected to when heard; with no LAST, the first BLE-MIDI device heard, which becomes LAST once its MIDI
  *         comes in. A link not made in BX_TRY_MS, or lost, goes back to the scan; it is tried again when heard.
@@ -22,6 +22,9 @@
 #endif
 #include "bx.h"
 #define BLE_HW_IRQ_PRIO BX_IRQ_PRIO             /* (ble_hw_wl82.c; bx.h: 2, below the audio) */
+#ifndef BLE_DIAG
+#define BLE_DIAG 0                              /* (ble_diag.h: the console's blell counters; Clipper has no blell) */
+#endif
 #include "ble_stack.c"
 #include "ble_vm.c"
 
@@ -111,31 +114,25 @@ static void bx_poll(void)
 static void fm1_ble_irqs_hold(int on) { (void)on; }
 #endif
 
-static int vm_rd(void *ctx, uint32_t off, uint8_t *dst, uint32_t n)
-{
-    (void)ctx;
-    return host->flash_read(off, dst, n);
-}
-
 static int radio_start(void)                    /* the first ON -> 1 up */
 {
-    uint8_t a[6], rnd, copy[BLE_RF_COPY_SIZE];
-    struct ble_vm_info info;
-    struct ble_rf_trims vm, use;
-    int complete, save;
+    /* fm1-base's start-up (device/bt_own.c, 03094bd: the one that connected the ENO on this FM-1, 2026-12-04): fixed
+     * 106 / 107 trims and the radio's own calibration measured at start-up (hal/fm1_rf_cal.h, fm1_rf_cal_on), not the
+     * stored VM record: with the VM's, BX's VCO search ended at band 63 and the radio received nothing */
+    static const struct ble_rf_trims own = {{0x0B, 0x0B}, {1, 7, 4, 7, 11, 1, 7}, {0}, {0}};
+    uint8_t a[6], rnd;
     if (up)
         return 1;
     if (held_boot)
         return 0;
-    complete = ble_vm_scan(vm_rd, 0, &info, &vm, 0, 0);   /* (flash reads only: nothing here writes the VM) */
-    ble_zero(copy, sizeof copy);
-    rf_src = (uint8_t)ble_rf_choose(complete, &vm, info.area, copy, &use, &save);
-    if (rf_src == BLE_RF_NONE)
-        return 0;                               /* no stored trims: the radio is never started */
+    rf_src = BLE_RF_FROM_VM;                    /* (the radio's own calibration: never NOCAL) */
     rnd = ble_hw_addr(a);                       /* (a random static address each boot: nobody connects to us) */
     ble_init(a, rnd);
 #if BLE_HW_WL82
-    ble_hw_wl82_start(&use);
+    fm1_rf_cal_on = 1;
+    ble_hw_wl82_start(&own);
+#else
+    (void)own;
 #endif
     up = 1;
     return 1;

@@ -7,7 +7,7 @@
  *          until power-off), else to the first BLE-MIDI device heard; NEW forgets LAST.
  *   STATE  NO BX (BX not installed, or of another build: tools/bx_install.py), 2CORE (the second core runs: the radio
  *          and two cores together crashed on FM-1s whose supplies were not set as stock's, fm1-dock cpu1.c; switch
- *          MENU > SYS > 2ND CORE OFF and restart), NOCAL (no stored radio calibration: never started), HELD (this
+ *          MENU > SYS > 2ND CORE OFF and restart), HELD (this
  *          boot follows a failed one), SCAN, CONN, READY, PAIR (the device asks for pairing, which BX does not do).
  * BX is only called through its header at BX_XIP, once its magic, ABI, size, CRC and build hold (bt_bx). Nothing of
  * BX runs before BT is first switched ON; from then until power-off its two interrupts are attached. */

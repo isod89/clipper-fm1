@@ -13,6 +13,7 @@
 #include "ble_hw.h"
 #include "ble_util.h"
 #include "ble_prim.h"
+#include "ble_diag.h"
 #if BLE_LL_ENC
 #include "ble_aes.h"
 #endif
@@ -124,16 +125,67 @@ BLE_API int ble_ll_encrypted(void) { return bll.state == LL_CONN && bll.enc_tx; 
 BLE_API int ble_ll_encrypted(void) { return 0; }
 #endif
 
+/* the LL's encryption PDUs in blell's protocol ring (ble_diag_pdu), both ways; LL_ENC_REQ as op, EDIV, Rand's low 5 */
+#if BLE_DIAG
+static void ll_diag_enc(uint8_t tx, const uint8_t *p, uint8_t n)
+{
+    uint8_t op = p[0], v[8];
+    if (!(op >= LL_ENC_REQ && op <= LL_UNKNOWN_RSP) && op != LL_PAUSE_ENC_REQ && op != LL_PAUSE_ENC_RSP &&
+        op != LL_REJECT_IND && op != LL_REJECT_EXT_IND)
+        return;
+    if (op == LL_ENC_REQ && n >= 11u && !tx) {
+        v[0] = op;
+        v[1] = p[9];
+        v[2] = p[10];
+        ble_cpy(v + 3, p + 1, 5);
+        p = v;
+        n = 8u;
+        ble_dg.enc_req_n++;
+    }
+    ble_diag_pdu((uint8_t)(BDP_LL | (tx ? BDP_TX : 0u)), p, n);
+}
+#else
+#define ll_diag_enc(tx, p, n) ((void)0)
+#endif
+
 static void ll_idle(void);
 
-static void ll_close(uint8_t reason)
+static void ll_close_by(uint8_t reason, uint8_t by)
 {
+#if BLE_DIAG
+    uint32_t now = ble_hw_time_us();
+#else
     (void)ble_hw_time_us();                                /* (the link layer's clock still steps) */
+#endif
+    BLE_DG(ble_dg.closes++);
+    BLE_DG(ble_dg.close_reason = reason);
+    BLE_DG(ble_dg.close_by = by);
+    BLE_DG(ble_dg.close_evt = bll.last_evt);
+    BLE_DG(ble_dg.close_since_rx_us = now - bll.t_rx);
+    BLE_DG(ble_dg.close_since_start_us = now - bll.t_start);
+    if (by == BDC_SUPERVISION)
+        BLE_DG(ble_dg.sup_timeouts++);
+    else if (by == BDC_ESTABLISH)
+        BLE_DG(ble_dg.estab_fails++);
+    else if (by == BDC_PEER)
+        BLE_DG(ble_dg.peer_terms++);
+    ble_diag_ev(BDE_CLOSE, (uint32_t)reason | (uint32_t)by << 8);
+#if BLE_CENTRAL && BLE_DIAG
+    if (bll.central) {                                     /* (the master's endings, C3) */
+        ble_dgc.m_closes++;
+        ble_dgc.m_close_reason = reason;
+        ble_dgc.m_close_by = by;
+        ble_dgc.m_estab_fails += by == BDC_ESTABLISH;
+        ble_dgc.m_sup_timeouts += by == BDC_SUPERVISION;
+    }
+#endif
     ble_hw_conn_stop();
     bll.state = LL_OFF;
     ble_host_disconnected(reason);
     ll_idle();
 }
+
+static void ll_close(uint8_t reason) { ll_close_by(reason, BDC_PROTOCOL); }
 
 #if BLE_CENTRAL
 static void ll_scan_start(void);        /* (ble_ll_central.c) */
@@ -155,6 +207,7 @@ static void ll_idle(void)
 BLE_API void ble_ll_enable(int on)
 {
     bll.enabled = on ? 1u : 0u;
+    ble_diag_ev(BDE_ENABLE, (uint32_t)bll.enabled | (uint32_t)bll.state << 8);
     if (on && bll.state == LL_OFF)
         ll_idle();
     else if (!on && bll.state == LL_ADV) {
@@ -179,33 +232,51 @@ static int ll_params_ok(uint32_t interval, uint32_t latency, uint32_t timeout)
            timeout * 4u > (1u + latency) * interval;
 }
 
-/* a CONNECT_IND that can be taken: the same tests ble_ll_hw_connect_ind always made -> 1 */
-static int ll_cind_check(const uint8_t *pdu, uint8_t len, const struct ble_hw_conn *c, struct ble_chmap *m)
+/* why a CONNECT_IND is refused (BDR_*, 0: taken): the same tests ble_ll_hw_connect_ind always made, named for blell */
+static uint8_t ll_cind_check(const uint8_t *pdu, uint8_t len, const struct ble_hw_conn *c, struct ble_chmap *m)
 {
     const uint8_t *p = pdu + 2;
     if (bll.state != LL_ADV)
-        return 0;
+        return BDR_NOT_ADV;
     if (len < 2u + 34u || (pdu[0] & 0x0Fu) != 0x5u || pdu[1] != 34u)
-        return 0;
+        return BDR_FORMAT;
     if ((pdu[0] >> 7) != bll.addr_rand)
-        return 0;
+        return BDR_RXADD;
     if (!ble_eq(p + 6, bll.addr, 6))
-        return 0;
+        return BDR_ADVA;
     if (!ll_params_ok(c->interval, c->latency, c->timeout))
-        return 0;
+        return BDR_PARAMS;
     if (c->win_size < 1u || c->win_size > 8u || c->win_size >= c->interval)
-        return 0;
+        return BDR_WINSIZE;
     if (c->win_offset > c->interval)
-        return 0;
+        return BDR_WINOFF;
     if (c->hop < 5u || c->hop > 16u)
-        return 0;
+        return BDR_HOP;
     if (!ble_chmap_set(m, c->chm))
-        return 0;
+        return BDR_CHM;
     if (c->aa == BLE_ADV_AA)
-        return 0;
-    return 1;
+        return BDR_AA;
+    return BDR_OK;
 }
 
+#if BLE_DIAG
+static void ll_cind_seen(uint8_t hdr, const struct ble_hw_conn *c)
+{
+    BLE_DG(ble_dg.cind_hdr = hdr);
+    BLE_DG(ble_dg.cind_aa = c->aa);
+    BLE_DG(ble_dg.cind_crc = c->crc_init);
+    BLE_DG(ble_dg.cind_win_size = c->win_size);
+    BLE_DG(ble_dg.cind_win_off = c->win_offset);
+    BLE_DG(ble_dg.cind_interval = c->interval);
+    BLE_DG(ble_dg.cind_latency = c->latency);
+    BLE_DG(ble_dg.cind_timeout = c->timeout);
+    BLE_DG(ble_cpy(ble_dg.cind_chm, c->chm, 5));
+    BLE_DG(ble_dg.cind_hop = c->hop);
+    BLE_DG(ble_dg.cind_sca = c->sca);
+}
+#else
+#define ll_cind_seen(hdr, c) ((void)0)
+#endif
 
 /* a new connection (central: we are its master): everything after the advertising state starts at zero */
 static void ll_conn_begin(const struct ble_hw_conn *c, const uint8_t peer[6], uint8_t peer_rand, uint8_t central)
@@ -235,8 +306,15 @@ BLE_API int ble_ll_hw_connect_ind(const uint8_t *pdu, uint8_t len)
     const uint8_t *p = pdu + 2;
     struct ble_hw_conn c;
     struct ble_chmap m;
-    if (len < 2u + 34u)
+    uint8_t why;
+    BLE_DG(ble_dg.cind_rx++);
+    ble_diag_ev(BDE_CIND_RX, (uint32_t)pdu[0] | (uint32_t)(len > 1u ? pdu[1] : 0u) << 8);
+    if (len < 2u + 34u) {
+        BLE_DG(ble_dg.cind_rej++);
+        BLE_DG(ble_dg.cind_rej_why = BDR_FORMAT);
+        ble_diag_ev(BDE_CIND_REJ, BDR_FORMAT);
         return 0;
+    }
     c.aa = ble_rd32(p + 12);
     c.crc_init = ble_rd24(p + 16);
     c.win_size = p[19];
@@ -248,8 +326,17 @@ BLE_API int ble_ll_hw_connect_ind(const uint8_t *pdu, uint8_t len)
     c.chm[4] &= 0x1Fu;
     c.hop = p[33] & 0x1Fu;
     c.sca = p[33] >> 5;
-    if (!ll_cind_check(pdu, len, &c, &m))
+    ll_cind_seen(pdu[0], &c);
+    why = ll_cind_check(pdu, len, &c, &m);
+    if (why != BDR_OK) {
+        BLE_DG(ble_dg.cind_rej++);
+        BLE_DG(ble_dg.cind_rej_why = why);
+        ble_diag_ev(BDE_CIND_REJ, why);
         return 0;
+    }
+    BLE_DG(ble_dg.cind_ok++);
+    BLE_DG(ble_dg.cind_rej_why = BDR_OK);
+    ble_diag_ev(BDE_CIND_OK, c.interval);
     ll_conn_begin(&c, p, (uint8_t)(pdu[0] >> 6 & 1u), 0);
     c.latency = 0;                                 /* we listen at every event */
     ble_hw_conn_start(&c);
@@ -308,6 +395,8 @@ BLE_API int ble_ll_send(uint16_t cid, const uint8_t *p, uint16_t n)
     for (i = 0; i < n; i++)
         bll.ring[(bll.wr + 4u + i) & LL_RING_MASK] = p[i];
     bll.wr += 4u + n;
+    if (cid >= 4u && cid <= 6u)                    /* (blell's protocol ring: ATT, signalling, SMP) */
+        ble_diag_pdu((uint8_t)(BDP_TX | (cid - 3u)), p, n);
     ble_hw_tx_kick();
     return 1;
 }
@@ -326,7 +415,7 @@ static int ll_data_ready(void)
     return bll.rd != bll.wr;
 }
 
-BLE_API uint8_t ble_ll_hw_tx(uint8_t *pdu)
+BLE_API uint16_t ble_ll_hw_tx(uint8_t *pdu)
 {
     uint32_t n, i, room = bll.max_tx;               /* (the data length counts the payload without the MIC) */
     if (bll.state != LL_CONN)
@@ -335,6 +424,9 @@ BLE_API uint8_t ble_ll_hw_tx(uint8_t *pdu)
         n = bll.ctrl_len[bll.ctrl_rd];
         pdu[0] = 3u;
         ble_cpy(pdu + 2, bll.ctrl[bll.ctrl_rd], n);
+        BLE_DG(ble_diag_last(ble_dg.ctl_tx, &ble_dg.ctl_tx_n, pdu[2]));
+        ll_diag_enc(1, pdu + 2, (uint8_t)n);
+        ble_diag_ev(BDE_CTRL_TX, pdu[2]);
         if (pdu[2] == LL_TERMINATE_IND) {
             bll.term_seq = (uint8_t)(bll.handed + 1u);
             bll.term_out = 1;
@@ -364,7 +456,7 @@ BLE_API uint8_t ble_ll_hw_tx(uint8_t *pdu)
     }
 #endif
     bll.handed++;
-    return (uint8_t)(2u + pdu[1]);
+    return (uint16_t)(2u + pdu[1]);
 }
 
 BLE_API int ble_ll_hw_tx_pending(void)
@@ -378,7 +470,7 @@ BLE_API void ble_ll_hw_tx_acked(void)
         return;
     bll.acked++;
     if (bll.term_out && bll.acked == bll.term_seq)
-        ll_close(BLE_ERR_LOCAL_HOST);
+        ll_close_by(BLE_ERR_LOCAL_HOST, BDC_LOCAL);
 }
 
 BLE_API void ble_ll_disconnect(uint8_t reason)
@@ -457,6 +549,9 @@ static void ll_rx_ctrl(const uint8_t *p, uint8_t n)
     uint8_t op = p[0], d[24];
     if (!n)
         return;
+    BLE_DG(ble_diag_last(ble_dg.ctl_rx, &ble_dg.ctl_rx_n, op));
+    ll_diag_enc(0, p, n);
+    ble_diag_ev(BDE_CTRL_RX, op | (uint32_t)n << 8);
     if (op >= sizeof LEN || n != LEN[op]) {        /* unknown, or not its length */
         ll_unknown(op);
         return;
@@ -612,6 +707,7 @@ static void ll_rx_ctrl(const uint8_t *p, uint8_t n)
         ll_ctrl(LL_START_ENC_RSP, d, 0);
         bll.tx_paused = 0;
         bll.rproc = P_NONE;
+        BLE_DG(ble_dg.enc_on_n++);
         ble_host_encrypted();                       /* (SMP: the key distribution may start) */
         return;
 #else
@@ -625,7 +721,7 @@ static void ll_rx_ctrl(const uint8_t *p, uint8_t n)
     }
 }
 
-BLE_API void ble_ll_hw_rx(const uint8_t *pdu, uint8_t len)
+BLE_API void ble_ll_hw_rx(const uint8_t *pdu, uint16_t len)
 {
     uint8_t n, llid;
     const uint8_t *p = pdu + 2;
@@ -703,7 +799,7 @@ BLE_API void ble_ll_hw_event_end(uint16_t counter, uint8_t rx_ok)
         bll.established = 1;
     }
     if (bll.term_rx) {
-        ll_close(bll.term_reason);
+        ll_close_by(bll.term_reason, BDC_PEER);
         return;
     }
     if (bll.upd_pending && (uint16_t)(counter - bll.upd.instant) < 0x8000u) {
@@ -722,20 +818,20 @@ BLE_API void ble_ll_hw_event_end(uint16_t counter, uint8_t rx_ok)
     }
     if (!bll.established) {                         /* six intervals after the transmit window, nothing heard */
         if (now - bll.t_start > (1u + bll.win_offset + bll.win_size + 6u * (uint32_t)bll.interval) * 1250u) {
-            ll_close(BLE_ERR_CONN_FAILED);
+            ll_close_by(BLE_ERR_CONN_FAILED, BDC_ESTABLISH);
             return;
         }
     } else if (now - bll.t_rx > (uint32_t)bll.timeout * 10000u) {
-        ll_close(BLE_ERR_CONN_TIMEOUT);
+        ll_close_by(BLE_ERR_CONN_TIMEOUT, BDC_SUPERVISION);
         return;
     }
     if (bll.lproc == P_TERM && now - bll.lproc_t > (uint32_t)bll.timeout * 10000u) {
-        ll_close(BLE_ERR_LOCAL_HOST);   /* our LL_TERMINATE_IND never acknowledged */
+        ll_close_by(BLE_ERR_LOCAL_HOST, BDC_TERM_UNACKED);   /* our LL_TERMINATE_IND never acknowledged */
         return;
     }
     if ((bll.lproc != P_NONE && bll.lproc != P_TERM && now - bll.lproc_t > LL_PROC_US) ||
         (bll.rproc != P_NONE && now - bll.rproc_t > LL_PROC_US)) {
-        ll_close(BLE_ERR_LL_RSP_TIMEOUT);
+        ll_close_by(BLE_ERR_LL_RSP_TIMEOUT, BDC_PROC_TIMEOUT);
         return;
     }
     ll_start_procs(now);

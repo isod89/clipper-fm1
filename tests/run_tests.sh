@@ -128,7 +128,7 @@ run "BLE (Optimist's) central, level 3 as BX: connect out, the GATT client, MIDI
 $CCS -Wextra -o "$OUT/ble_vm_test" tests/ble_vm_test.c
 run "BLE (Optimist's): the radio's stored calibration read (stock's VM), the boot guard's rule" "$OUT/ble_vm_test"
 $CCS -Wextra -Ifirmware/src/ble -Ifirmware/src -Ifirmware/hal -o "$OUT/bx_test" tests/bx_test.c
-run "BX: the radio's start-up rules, the VM only read, BLE-MIDI in to the app's ring, notes ended, LAST" "$OUT/bx_test"
+run "BX: the radio's start-up rules (its own calibration, flash never read), BLE-MIDI in to the app's ring, notes ended, LAST" "$OUT/bx_test"
 for b in 0 1; do
     $CCS -DFELUCCA_BLE=$b -Ifirmware/hal -o "$OUT/ble_guard_test$b" tests/ble_guard_test.c
     run "BLE (FELUCCA_BLE=$b): the radio's calibration 0xE7000..0xE9FFF never writable, the BLE unit's place" "$OUT/ble_guard_test$b"

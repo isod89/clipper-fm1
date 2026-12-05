@@ -98,7 +98,7 @@ struct fm1_ble_rf_stat {                  /* what the start-up did, for the cons
  * is 0; in a burst group, FM1_RF_BURST_GROUPS: op is the group's first op, gop the write, 1..rf_burst); addr: the last access begun, so a hang names it: a register's address, 0xBB0000 | BBP register << 8 | data
  * for a BBP transaction (port 0x3101C), 0x5B0000 | command << 8 | address for an RF-die SPI command (port 0x14028).
  * stop: the last link stop (hal/fm1_ble.h fm1_ble_link_stop through ble_hw_wl82.c hw_stop): 0x5D000000 | path << 16
- * (ble_hw_wl82.c HWS_*) while it waits for the engine, 0x5E000000 | path << 16 | the microseconds it waited (at most 0xFFFF) once
+ * (BDS_*) while it waits for the engine, 0x5E000000 | path << 16 | the microseconds it waited (at most 0xFFFF) once
  * done: a hang in that wait names it.
  * (New words go last: a reflash moves none of the older ones.) */
 enum {
@@ -196,6 +196,72 @@ static void fm1_rfspi(uint32_t addr, uint32_t cmd, uint32_t data)   /* HW §5.2:
         FM1_RFSPI_CTL |= 0x10u;
     for (i = 0; i < 5u; i++)
         FM1_RFSPI_CTL &= ~0x10u;
+}
+
+/* Our own calibration (fm1_rf_cal.h, JieLi's, Apache-2.0): with fm1_rf_cal_on set before fm1_ble_rf_run, the replay
+ * measures this unit's radio instead of taking a stored record 187: the stock VCO scan at group 7's scan op, the trim
+ * before the first write that carries a 187 field (after group 8's PLL set-up), then every 187 field, the RF-die
+ * table's banks (word 1, entries 0-127) and RX DC (word 0, 128-223) from what it measured. The x187 given to
+ * fm1_ble_rf_run is ignored then. docs/bt/RF-CALIBRATION.md. */
+#include "fm1_rf_cal.h"
+static uint8_t fm1_rf_cal_on;                               /* set by the firmware: measure (1), or the stored 187 (0) */
+static struct fm1_rf_cal fm1_rfc;                           /* what was measured (the log reads it) */
+static uint8_t fm1_rfc_x187[68];                            /* the record built from it */
+static uint8_t fm1_rfc_scanned, fm1_rfc_trimmed;
+static int fm1_rfc_scan_rc, fm1_rfc_trim_rc;
+
+/* The Wi-Fi IQ entries the replay writes last (RF-CALIBRATION.md §4.1: window D 0x04-0x09 the TX gains, phases and DCs,
+ * 0x61 / 0x62 their low bits; D' 0x09-0x0C the RX gains and phases): the Wi-Fi PHY's alone (the BT side takes its compensation
+ * from the record into 0x2FC08 / 0x2FC10 at the start, fm1_ble.h, and never reads these). Kept as written, so that
+ * fm1_rf_cal_wifi_iq can put another record's fields in after the start, or these back. Keeping them changes no write.
+ * Only with FM1_RF_WIFI_IQ 1 (a firmware with Wi-Fi on the radio, fm1-base's wifi_stack = "own"): a Bluetooth-only
+ * build is the same as before, byte for byte */
+#ifndef FM1_RF_WIFI_IQ
+#define FM1_RF_WIFI_IQ 0
+#endif
+#if FM1_RF_WIFI_IQ
+#define FM1_RFC_WIQ_N 12u
+static const uint8_t fm1_rfc_wiq_w[FM1_RFC_WIQ_N] = {2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3};
+static const uint8_t fm1_rfc_wiq_e[FM1_RFC_WIQ_N] = {0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x61, 0x62, 0x09, 0x0A, 0x0B, 0x0C};
+static uint8_t fm1_rfc_wiq[FM1_RFC_WIQ_N];
+static uint16_t fm1_rfc_wiq_mask;                           /* bit k: entry k was written by the replay */
+static void fm1_rfc_wiq_keep(uint32_t w, uint32_t entry, uint32_t v)
+{
+    uint32_t k;
+    for (k = 0; k < FM1_RFC_WIQ_N; k++)
+        if (fm1_rfc_wiq_w[k] == w && fm1_rfc_wiq_e[k] == entry) {
+            fm1_rfc_wiq[k] = (uint8_t)v;
+            fm1_rfc_wiq_mask |= (uint16_t)(1u << k);
+        }
+}
+#endif
+
+/* the rest of the replay with measured values: a 187 field's write gets the record's true fields (the captured ones
+ * are 1-2-bit slices found by perturbation) */
+static int fm1_rfc_is187(const uint8_t *trim, uint32_t nt)
+{
+    uint32_t i;
+    for (i = 0; i < nt; i++)
+        if ((ble_rf_fields[4u * trim[i]] & 3u) == 3u)
+            return 1;
+    return 0;
+}
+static void fm1_rfc_before_187(void)                        /* the first 187 field: measure now */
+{
+    if (fm1_rf_cal_on && !fm1_rfc_trimmed) {
+        fm1_rfc_trimmed = 1;
+        fm1_rfc_trim_rc = fm1_rf_cal_trim(&fm1_rfc, fm1_rfc_x187);
+    }
+}
+static uint32_t fm1_rfc_lut(uint32_t entry, uint32_t cmd, uint32_t w)   /* an RF-die word, patched */
+{
+    if (!fm1_rf_cal_on)
+        return w;
+    if (cmd == 0xDu && entry < 128u && fm1_rfc_scanned)
+        return fm1_rf_cal_rfd_w1(&fm1_rfc, entry, w);
+    if (cmd == 0xEu && entry >= 128u && entry < 224u && fm1_rfc_trimmed)
+        return fm1_rf_cal_rfd_w0(entry, w, fm1_rfc_x187);
+    return w;
 }
 
 /* §16.1 group 7, our own search (not stock's): with the fine code stock starts from, find a band whose comparator
@@ -331,10 +397,10 @@ static uint32_t fm1_ble_rf_lut2(const uint8_t *p)
         if (i)
             fm1_ble_rf_tick();
         wa += fm1_rf_u32(da + 4u * ix[2u * i]);
-        fm1_rfspi(p[3] + i, p[1], wa);
+        fm1_rfspi(p[3] + i, p[1], fm1_rfc_lut(p[3] + i, p[1], wa));
         fm1_ble_rf_tick();
         wb += fm1_rf_u32(db + 4u * ix[2u * i + 1u]);
-        fm1_rfspi(p[3] + i, p[2], wb);
+        fm1_rfspi(p[3] + i, p[2], fm1_rfc_lut(p[3] + i, p[2], wb));
     }
     fm1_ble_rf_stat.lut_words += 2u * n;
     return (uint32_t)(ix + 2u * n - p);
@@ -369,16 +435,35 @@ static void fm1_ble_rf_exec(uint32_t pc, uint32_t end, const uint8_t *const rec[
             fm1_ble_bc.addr = a;
             if (a == FM1_WL_A00)
                 v = (v & ~(1u << 14)) | (FM1_RF_REG(a) & 1u << 14);
-            for (i = 0; i < nt; i++)
-                v = fm1_rf_field(v, trim[i], rec);
+            if (fm1_rf_cal_on && fm1_rfc_is187(trim, nt)) {
+                fm1_rfc_before_187();
+                for (i = 0; i < nt; i++)
+                    if ((ble_rf_fields[4u * trim[i]] & 3u) != 3u)
+                        v = fm1_rf_field(v, trim[i], rec);
+                v = fm1_rf_cal_reg(a, v, fm1_rfc_x187);
+            } else
+                for (i = 0; i < nt; i++)
+                    v = fm1_rf_field(v, trim[i], rec);
+            if (fm1_rf_cal_on && fm1_rfc_scanned && a == (uint32_t)(uintptr_t)&FM1_WL_VCO_BAND)
+                v = (v & ~(0x7Fu << 19)) | (uint32_t)fm1_rfc.bank121 << 19;   /* our scan's bank, not the capture's */
             FM1_RF_REG(a) = v;
             nt = rmw = 0;
             pc += 5;
         } else if ((op & 0xFCu) == 0x80u) {                 /* a window write */
             v = rmw ? last : p[pc + 2];
-            for (i = 0; i < nt; i++)
-                v = fm1_rf_field(v, trim[i], rec);
+            if (fm1_rf_cal_on && fm1_rfc_is187(trim, nt)) {
+                fm1_rfc_before_187();
+                for (i = 0; i < nt; i++)
+                    if ((ble_rf_fields[4u * trim[i]] & 3u) != 3u)
+                        v = fm1_rf_field(v, trim[i], rec);
+                v = fm1_rf_cal_win(op & 3u, p[pc + 1], v, fm1_rfc_x187);
+            } else
+                for (i = 0; i < nt; i++)
+                    v = fm1_rf_field(v, trim[i], rec);
             fm1_bbp_win_wr(op & 3u, p[pc + 1], v);
+#if FM1_RF_WIFI_IQ
+            fm1_rfc_wiq_keep(op & 3u, p[pc + 1], v);
+#endif
             nt = rmw = 0;
             pc += 3;
         } else if ((op & 0xFCu) == 0x84u) {                 /* a window read */
@@ -393,7 +478,7 @@ static void fm1_ble_rf_exec(uint32_t pc, uint32_t end, const uint8_t *const rec[
         } else if (op == 0x8Au) {                           /* LUT words: command, first entry, count, words */
             n = p[pc + 3];
             for (i = 0; i < n; i++)
-                fm1_rfspi(p[pc + 2] + i, p[pc + 1], fm1_rf_u32(p + pc + 4 + 4u * i));
+                fm1_rfspi(p[pc + 2] + i, p[pc + 1], fm1_rfc_lut(p[pc + 2] + i, p[pc + 1], fm1_rf_u32(p + pc + 4 + 4u * i)));
             fm1_ble_rf_stat.lut_words += n;
             pc += 4u + 4u * n;
         } else if (op == 0x8Bu) {                           /* a trim field for the next write */
@@ -410,7 +495,11 @@ static void fm1_ble_rf_exec(uint32_t pc, uint32_t end, const uint8_t *const rec[
             fm1_ble_rf_stat.delay_us += n;
             pc += 3;
         } else if (op == 0x8Du) {
-            fm1_ble_vco_scan(fm1_rf_u32(p + pc + 1));
+            if (fm1_rf_cal_on) {                            /* the stock scan (fm1_rf_cal.h) */
+                fm1_rfc_scan_rc = fm1_rf_cal_scan(&fm1_rfc);
+                fm1_rfc_scanned = 1;
+            } else
+                fm1_ble_vco_scan(fm1_rf_u32(p + pc + 1));
             pc += 5;
         } else if (op == 0x8Eu) {
             a = p[pc + 1] | p[pc + 2] << 8;
@@ -446,5 +535,31 @@ static void fm1_ble_rf_run(const uint8_t *x106, const uint8_t *x107, const uint8
 {
     const uint8_t *const rec[4] = {x106, x107, x108, x187};
     fm1_ble_rf_exec(0, sizeof ble_rf_prog, rec, 0);
+    if (fm1_rf_cal_on && fm1_rfc_trimmed)
+        fm1_rfc_cal_att(0);                                 /* the attenuators as JieLi's trim leaves them (its last
+                                                             * rx_tx_cal_attenuation(0)); the replay's words are a
+                                                             * start without a trim (measured against the SDK build) */
     fm1_ble_rf_stat.ran = 1;
 }
+
+#if FM1_RF_WIFI_IQ
+/* After the start (fm1-base's Wi-Fi tuning, its stored calibration): the Wi-Fi IQ entries kept above again, with the TX
+ * gains, phases and DCs (record bytes 0-23) and the RX gains and phases (26-29) of x187, as JieLi's quick_start_wifi_trim
+ * puts a stored record's in (RF-CALIBRATION.md §4.5: each through fm1_rf_cal_win, 0x62's bits 7-4 the replay's); x187 0:
+ * the replay's own values back. Only the entries the replay wrote; the TX LO, the RX DC, the filter codes, the RF-die
+ * table and the BT trims stay as the start left them. -> the entries written (0: the replay wrote none, nothing done) */
+static uint32_t fm1_rf_cal_wifi_iq(const uint8_t *x187)
+{
+    uint32_t k, n = 0, v;
+    for (k = 0; k < FM1_RFC_WIQ_N; k++) {
+        if (!(fm1_rfc_wiq_mask >> k & 1u))
+            continue;
+        v = fm1_rfc_wiq[k];
+        if (x187)
+            v = fm1_rf_cal_win(fm1_rfc_wiq_w[k], fm1_rfc_wiq_e[k], v, x187);
+        fm1_bbp_win_wr(fm1_rfc_wiq_w[k], fm1_rfc_wiq_e[k], v);
+        n++;
+    }
+    return n;
+}
+#endif

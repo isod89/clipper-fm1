@@ -40,7 +40,7 @@
 enum { BX_OFF = 0, BX_ON = 1, BX_NEW = 2 };
 enum {
     BX_S_OFF = 0,                               /* BT OFF */
-    BX_S_NOCAL = 1,                             /* ON, no stored trims: the radio is never started */
+    BX_S_NOCAL = 1,                             /* (unused since BX measures the radio's calibration itself; kept for the ABI) */
     BX_S_HELD = 2,                              /* ON, this boot follows a failed one: not started */
     BX_S_SCAN = 3,                              /* looking for a BLE-MIDI device */
     BX_S_CONN = 4,                              /* connecting, finding its MIDI characteristic */

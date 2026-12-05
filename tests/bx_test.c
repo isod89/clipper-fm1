@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-/* BX (firmware/src/ble/bx.c) on the host, with Optimist's stand-in driver (no radio): the radio's start-up rules (no
- * stored trims: never started; a boot after a failed one: never started; trims: the scan), the VM only read, BLE-MIDI
+/* BX (firmware/src/ble/bx.c) on the host, with Optimist's stand-in driver (no radio): the radio's start-up rules (its own
+ * calibration, no stored trims needed: the scan; a boot after a failed one: never started), flash never read, BLE-MIDI
  * in to the app's ring (channel messages only, a full ring waits), the notes left on ended when the link goes or BT
  * goes OFF, LAST kept and forgotten (NEW). The link itself is Optimist's ble_central_test (tests/ble_central_test.c).
  *   cc -Ifirmware/src/ble -Ifirmware/src -Ifirmware/hal tests/bx_test.c */
@@ -15,12 +15,13 @@ static int fails;
 #define CHECK(c, what) do { if (!(c)) { printf("FAIL: %s (line %d)\n", what, __LINE__); fails++; } else printf("%-70s ok\n", what); } while (0)
 
 static uint8_t flash[0x100000];
-static uint32_t reads_outside, ring[256], nring, ring_full;
+static uint32_t reads_outside, reads_any, ring[256], nring, ring_full;
 static volatile uint32_t ms;
 static int f_read(uint32_t off, void *dst, uint32_t n)
 {
     if (off + n > sizeof flash)
         return -1;
+    reads_any++;
     if (off < 0xE7000u || off + n > 0xEA000u)
         reads_outside++;
     memcpy(dst, flash + off, n);
@@ -69,31 +70,24 @@ int main(void)
     uint8_t vm_before[0x3000];
     uint32_t i, n;
 
-    /* no VM: ON never starts the radio */
-    memset(flash, 0xFF, sizeof flash);
-    CHECK(bx_head.init(&H, kept0, 0) == BX_S_OFF, "init: OFF");
-    bx_head.set(BX_ON);
-    CHECK(bx_head.state() == BX_S_NOCAL && !up, "no stored trims: NOCAL, the radio never started");
-    bx_head.set(BX_OFF);
-    CHECK(bx_head.state() == BX_S_OFF, "OFF");
-
-    /* a boot after a failed one: never started, even with trims */
+    /* a boot after a failed one: never started */
     make_vm();
-    memset(&up, 0, sizeof up);
-    bx_head.init(&H, kept0, 1);
+    CHECK(bx_head.init(&H, kept0, 1) == BX_S_OFF, "init: OFF");
     bx_head.set(BX_ON);
     CHECK(bx_head.state() == BX_S_HELD && !up, "a boot after a failed one: HELD, the radio never started");
     bx_head.set(BX_OFF);
+    CHECK(bx_head.state() == BX_S_OFF, "OFF");
 
-    /* trims: the scan; the VM only read */
+    /* the radio's own calibration (fm1-base's start-up): no stored trims needed, flash never read or written */
     memcpy(vm_before, flash + 0xE7000, sizeof vm_before);
-    reads_outside = 0;
+    memset(flash + 0xE8000, 0xFF, 0x1000);      /* (no VM at all) */
+    memcpy(vm_before, flash + 0xE7000, sizeof vm_before);
+    reads_outside = reads_any = 0;
     bx_head.init(&H, kept0, 0);
     bx_head.set(BX_ON);
-    CHECK(up && bx_head.state() == BX_S_SCAN, "stored trims: the radio up, scanning");
-    CHECK(rf_src == BLE_RF_FROM_VM, "the trims from stock's VM at 0xE8000");
-    CHECK(!memcmp(vm_before, flash + 0xE7000, sizeof vm_before) && !reads_outside,
-          "the calibration only read, nothing else read");
+    CHECK(up && bx_head.state() == BX_S_SCAN, "no stored trims: the radio up, scanning");
+    CHECK(!memcmp(vm_before, flash + 0xE7000, sizeof vm_before) && !reads_any,
+          "the calibration area untouched, flash never read");
     bx_head.name(name);
     CHECK(!name[0], "no device yet: no name");
     bx_head.main();
