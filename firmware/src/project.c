@@ -998,7 +998,8 @@ UI_SMALL static void autosave_resume(void)              /* power-on: the project
 typedef struct {
     uint32_t magic;
     uint8_t usb_rate, clk_out, flags, mch;           /* (1.0) flags: bit 0 STEP ADVANCE OFF (0 before 1.0: ON), bits
-                                                      * 1..4 GLO > MIDI > OUT CH - 1; mch: IN CH, 0 OMNI (0 before 1.0) */
+                                                      * 1..4 GLO > MIDI > OUT CH - 1; mch: IN CH, 0 OMNI (0 before 1.0),
+                                                      * bits 0..4; bits 5..6 GLO > MIDI 2 > EWICC (0 before: CC 2) */
     uint16_t fav[FAV_N];
     uint32_t crc;
 } clip_side_t;
@@ -1030,7 +1031,7 @@ UI_SMALL static void side_fill(side2_t *s)                    /* what the side r
                                                                                             * the bend range, 6..7 EWI) */
     r->flags = (uint8_t)((step_adv_off != 0u) | (midi_out_ch & 15u) << 1 | (midi_local_off != 0u) << 5 |
                          (midi_cc_out != 0u) << 6 | (midi_pc_off != 0u) << 7);
-    r->mch = (uint8_t)(midi_in_ch % 17u);
+    r->mch = (uint8_t)(midi_in_ch % 17u | (midi_breath_cc & 3u) << 5);
     memcpy(r->fav, fav, sizeof fav);
     r->crc = st_crc32(r, sizeof *r - 4u);
 #if CLIPPER_SYNTH
@@ -1052,7 +1053,8 @@ UI_SMALL static void side_take(const side2_t *s)              /* a side record r
         midi_cc_out = (uint8_t)((r->flags >> 6) & 1u);
         midi_pc_off = (uint8_t)(r->flags >> 7);
         midi_out_ch = (uint8_t)((r->flags >> 1) & 15u);
-        midi_in_ch = (uint8_t)(r->mch <= 16u ? r->mch : 0u);
+        midi_in_ch = (uint8_t)((r->mch & 31u) <= 16u ? r->mch & 31u : 0u);
+        midi_breath_cc = (uint8_t)((r->mch >> 5) & 3u);
         memcpy(fav, r->fav, sizeof fav);
     }
 #if CLIPPER_SYNTH

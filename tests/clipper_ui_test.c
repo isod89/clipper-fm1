@@ -359,6 +359,59 @@ int main(int argc, char **argv)
         encs[panel.enc[EN_K3]] = -1; frame(); encs[panel.enc[EN_K3]] = -1; frame();
         midi_in(0xB0u, 121, 0); midi_in(0x80u, 60, 0); frames(40);
         check(!midi_breath && !part_ctl[0].exoff && !part_ctl[0].at, "EWI back OFF");
+        /* EWICC (EWIs such as the ENO M2 send the breath on CC 7 or CC 11): the breath's CC; the others as ever */
+        {
+            int16_t lv = trk[0].p[P_LEVEL];
+            check(cur_page()->id[3] == 57u && midi_breath_cc == 0u, "MIDI 2 > EWICC: KNOB 4, CC 2 by default");
+            encs[panel.enc[EN_K4]] = 1; frame();
+            midi_in(0xB0u, 7, 20); midi_in(0xB0u, 11, 100); midi_in(0xB0u, 2, 0); frames(2);
+            check(midi_breath_cc == 1u && trk[0].p[P_LEVEL] != lv && part_ctl[0].expr == 100u &&
+                  part_ctl[0].exoff == 27u && !part_ctl[0].at, "EWICC CC 7, EWI OFF: CC 7 the LEVEL, CC 11 the expression");
+            trk[0].p[P_LEVEL] = lv;
+            midi_in(0xB0u, 121, 0);
+            encs[panel.enc[EN_K3]] = 1; frame();
+            midi_in(0xB0u, 7, 30); midi_in(0xB0u, 2, 0); frames(2);
+            ok = midi_breath == 1u && trk[0].p[P_LEVEL] == lv && part_ctl[0].exoff == 97u && !part_ctl[0].at;
+            midi_in(0xB0u, 11, 100); frames(2);
+            check(ok && part_ctl[0].expr == 100u && part_ctl[0].exoff == 27u,
+                  "EWI VOL, EWICC CC 7: CC 7 the breath (not the LEVEL), CC 2 ignored, CC 11 the expression");
+            midi_in(0xB0u, 121, 0);
+            encs[panel.enc[EN_K4]] = 1; frame();
+            midi_in(0xB0u, 11, 40); midi_in(0xB0u, 2, 0); frames(2);
+            ok = midi_breath_cc == 2u && part_ctl[0].exoff == 87u && !part_ctl[0].expr;
+            midi_in(0xB0u, 7, 20); frames(2);
+            check(ok && trk[0].p[P_LEVEL] != lv && part_ctl[0].exoff == 87u,
+                  "EWICC CC 11: CC 11 the breath (not the expression), CC 7 the LEVEL, CC 2 ignored");
+            trk[0].p[P_LEVEL] = lv;
+            midi_in(0xB0u, 121, 0);
+            encs[panel.enc[EN_K3]] = 1; frame();
+            encs[panel.enc[EN_K4]] = 1; frame();
+            midi_in(0xB0u, 2, 10); frames(2);
+            ok = midi_breath == 2u && midi_breath_cc == 3u && part_ctl[0].exoff == 117u && part_ctl[0].at == 10u;
+            midi_in(0xB0u, 7, 20); frames(2);
+            ok &= part_ctl[0].exoff == 107u && part_ctl[0].at == 20u;
+            midi_in(0xB0u, 11, 30); frames(2);
+            check(ok && part_ctl[0].exoff == 97u && part_ctl[0].at == 30u && trk[0].p[P_LEVEL] == lv && !part_ctl[0].expr,
+                  "EWI V+AT, EWICC ALL: CC 2, 7 and 11 each the breath and the aftertouch");
+            encs[panel.enc[EN_K4]] = 1; frame();
+            check(midi_breath_cc == 3u, "EWICC: ALL the last");
+            ui.force = 1; frame(); ppm("clipper-midi-ewicc");
+            midi_breath_cc = 0;
+            midi_in(0xB0u, 121, 0); frames(2);
+            midi_in(0xB0u, 7, 20); midi_in(0xB0u, 11, 50); frames(2);
+            check(trk[0].p[P_LEVEL] != lv && part_ctl[0].exoff == 77u && part_ctl[0].expr == 50u && !part_ctl[0].at,
+                  "EWI V+AT, EWICC CC 2 (as before): CC 7 the LEVEL, CC 11 the expression");
+            trk[0].p[P_LEVEL] = lv;
+            midi_breath_cc = 3u;
+            midi_breath = 0;                          /* (EWICC still ALL) */
+            midi_in(0xB0u, 121, 0); frames(2);
+            midi_in(0xB0u, 7, 20); midi_in(0xB0u, 11, 50); frames(2);
+            check(trk[0].p[P_LEVEL] != lv && part_ctl[0].exoff == 77u && !part_ctl[0].at,
+                  "EWI OFF: CC 7 and CC 11 as ever, whatever EWICC");
+            trk[0].p[P_LEVEL] = lv;
+            midi_breath_cc = 0;
+            midi_in(0xB0u, 121, 0); frames(2);
+        }
         /* the identity request (usb.c): F0 7E 7F 06 01 F7 */
         midi_in_event(0x04u | 0xF0u << 8 | 0x7Eu << 16 | 0x7Fu << 24);
         midi_in_event(0x07u | 0x06u << 8 | 0x01u << 16 | 0xF7u << 24);

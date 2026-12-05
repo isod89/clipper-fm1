@@ -64,6 +64,7 @@ Build options (environment, `0` or `1`; defaults in `firmware/src/felucca.c`):
 | `FELUCCA_CDC` | 1 | USB serial console |
 | `FELUCCA_UAC` | 1 | USB audio input: the master output, 44.1 kHz stereo (after Felucca 1.0) |
 | `FELUCCA_UART` | 1 | TRS MIDI IN (the 3.5 mm jack) |
+| `FELUCCA_BLE` | 0 | Bluetooth MIDI in (GLO > BT, docs/midi.md): also builds `build/bx.bin`, the Bluetooth part, installed apart (below); no USR4 sample slot |
 
 ## Samples
 
@@ -116,6 +117,18 @@ python3 web/make_site.py build/felucca.fwsc dev /tmp/felucca-site
 cd /tmp/felucca-site && python3 -m http.server 8000
 # open http://localhost:8000/webapp/installer/
 ```
+
+A Bluetooth build (`FELUCCA_BLE=1 ./build.sh`) has two parts from the same build: install the package, then its
+Bluetooth part (`build/bx.bin`, the BLE-MIDI central: 0xEA000..0xF8FFF in flash) over USB-MIDI:
+
+```
+python3 tools/fm1_install.py build/felucca.fwsc
+python3 tools/bx_install.py build/bx.bin
+```
+
+After every firmware install, install that build's `bx.bin` again (GLO > BT shows NO BX until then). If BT was switched
+on since the FM-1 was powered on, power it off and on first. Neither part, nor anything else in the firmware, writes the
+radio's stock calibration (0xE7000..0xE9FFF): the flash driver refuses it in a Bluetooth build.
 
 Installing firmware is at your own risk. If an install fails and the FM-1 no longer
 starts, recovery needs [FM-1-transporter](https://github.com/kurogedelic/FM-1-transporter).

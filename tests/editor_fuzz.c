@@ -994,10 +994,10 @@ static void midi_pkt(uint32_t st, uint32_t d1, uint32_t d2)
 static void midi_rand(void)
 {
     uint32_t cin = rn(16), cable = rn(4) ? 0 : rn(16), ch = rn(16), st, d1, d2, pkt;
-    if (rn(400) == 0) {                            /* Clipper: MPE, IN CH, EWI, MULTI layer: the receive modes */
-        uint8_t m[4] = {(uint8_t)rn(MPE_MODES), (uint8_t)rn(17), (uint8_t)rn(3), (uint8_t)rn(2)};
+    if (rn(400) == 0) {                            /* Clipper: MPE, IN CH, EWI (and EWICC), MULTI layer: the receive modes */
+        uint8_t m[4] = {(uint8_t)rn(MPE_MODES), (uint8_t)rn(17), (uint8_t)rn(12), (uint8_t)rn(2)};
         logop(6, m, 4);
-        mpe_mode = m[0]; midi_in_ch = m[1]; midi_breath = m[2];
+        mpe_mode = m[0]; midi_in_ch = m[1]; midi_breath = m[2] % 3u; midi_breath_cc = m[2] / 3u;
     }
     if (rn(30) == 0) {                             /* an RPN: bend range (0), or another, data entry MSB / LSB */
         uint32_t c = rn(16);

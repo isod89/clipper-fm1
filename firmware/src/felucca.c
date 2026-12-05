@@ -2,6 +2,9 @@
  * Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments */
 /* SLOOP (based on FELUCCA): one compilation unit (the HAL is header-only). Order matters. */
 #include <stdint.h>
+#ifndef FELUCCA_BLE
+#define FELUCCA_BLE 0            /* BLE-MIDI central (ble/bx.h, bt_midi.c): connects to a BLE-MIDI controller (an EWI); 0: no radio code */
+#endif
 #include "fm1_time.h"
 #include "fm1_sys.h"
 #include "fm1_irq.h"
@@ -126,6 +129,9 @@ static int st_prog(uint32_t off, const void *src, uint32_t n)
 #endif
 #include "upreset.c"          /* user presets (RAM mirror; flash with FELUCCA_FLASH) */
 #include "project.c"
+#if FELUCCA_BLE
+#include "bt_midi.c"          /* GLO > BT: BX, the BLE-MIDI central (needs storage.c, usb.c, cpu1.c) */
+#endif
 #if FELUCCA_OTA
 static uint8_t recovery_active;
 #define OTA_IDENTITY (recovery_active ? "FM-1_000" : FELUCCA_ID)
