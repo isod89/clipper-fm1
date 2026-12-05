@@ -34,7 +34,7 @@
 #define BX_KEPT_MARK 0xB5u
 #define BX_NAME 17u                             /* (Optimist's BLE_NAME_MAX + 1) */
 #ifndef BX_IRQ_PRIO
-#define BX_IRQ_PRIO 5u                          /* the two BLE interrupts above the audio (3) and TIMER5 (4), as fm1-dock */
+#define BX_IRQ_PRIO 2u                          /* the two BLE interrupts below the audio (3) and TIMER5 (4): stock's and Optimist's (ble_hw_wl82.c); 5 (fm1-dock's) on 2026-12-04 received nothing */
 #endif
 
 enum { BX_OFF = 0, BX_ON = 1, BX_NEW = 2 };

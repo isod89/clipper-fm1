@@ -21,7 +21,7 @@
 #define RING_PUBLISH() __asm__ volatile("" ::: "memory")
 #endif
 #include "bx.h"
-#define BLE_HW_IRQ_PRIO BX_IRQ_PRIO             /* (ble_hw_wl82.c: stock's 2 unless set; above the audio, as fm1-dock) */
+#define BLE_HW_IRQ_PRIO BX_IRQ_PRIO             /* (ble_hw_wl82.c; bx.h: 2, below the audio) */
 #include "ble_stack.c"
 #include "ble_vm.c"
 
