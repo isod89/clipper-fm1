@@ -19,6 +19,21 @@ Ce sont des réglages de la FM-1 : ils restent après extinction, quel que soit 
 
 GLO > SYSTEM garde le reste : **MIDI** (ce qui sort : les touches seules, ou aussi le séquenceur et l'arpège), **SYNC** (l'horloge : interne, USB, TRS), **IN** (NOTES, ou CLOCK : les notes ignorées). MENU > MIDI a **CLOCK OUT**. MENU > SYSTEM a le **MPE**.
 
+## Le MIDI Bluetooth en entrée (GLO > BT, une version Bluetooth)
+
+Une version Bluetooth (`FELUCCA_BLE=1`, BUILDING.md) ajoute la page **BT** après MIDI 2 : la FM-1 se connecte seule à un contrôleur BLE-MIDI (un contrôleur à vent comme l'ENO M2, un clavier), sans ordinateur ni adaptateur. Ce qu'elle reçoit va là où va le MIDI USB : IN CH, EWI, EWICC et le reste s'y appliquent.
+
+| Potard | Valeurs | Ce qu'il fait |
+|---|---|---|
+| **BT** | OFF, ON, NEW | ON : la radio démarre et cherche les appareils BLE-MIDI ; elle se connecte au dernier appareil utilisé quand elle l'entend, sinon au premier appareil BLE-MIDI entendu. NEW : oublie le dernier appareil, puis comme ON. OFF : la liaison lâchée, les notes restées tenues arrêtées. OFF à chaque mise sous tension : remets-le sur ON à chaque fois. |
+| **STATE** | SCAN, CONN, READY, PAIR, HELD, NO BX, 2CORE, POWER | SCAN : à l'écoute d'un appareil. CONN : connexion en cours. READY : connecté, son MIDI joue. PAIR : l'appareil demande un appairage, que cette version ne fait pas. HELD : le démarrage précédent a échoué, la radio reste éteinte jusqu'à l'extinction. NO BX : la partie Bluetooth n'est pas installée, ou vient d'une autre version. 2CORE : mets MENU > SYS > 2ND CORE sur OFF et redémarre. POWER : la mise en place de l'alimentation de la radio n'a pas pris. |
+
+- **Le second cœur :** le Bluetooth ne marche qu'avec MENU > SYS > 2ND CORE sur OFF (puis redémarrer).
+- **L'appareil :** mets-le d'abord en mode Bluetooth (l'ENO M2 : garde Reset appuyé jusqu'à ce que son voyant clignote ; il apparaît comme ENO-MIDI).
+- **En réception seulement :** rien ne sort en Bluetooth, et la FM-1 n'est pas visible d'un ordinateur ou d'un téléphone.
+- **La radio :** calibrée chaque fois que BT passe sur ON pour la première fois après la mise sous tension ; rien n'est écrit en flash, et la calibration radio d'origine (flash 0xE7000-0xE9FFF) n'est jamais touchée.
+- **Pas d'USR4 :** une version Bluetooth n'a pas de quatrième emplacement d'échantillon : sa flash garde la calibration radio d'origine et la partie Bluetooth.
+
 ## Reçu
 
 | Message | Effet |
@@ -80,3 +95,4 @@ Song position pointer, CC 65 (portamento on / off), CC 66 (sostenuto), les NRPN,
 7. SEND = CC, enregistre les CC sur une piste du DAW, tourne le RELEASE de ENV et les envois de FX : le DAW reçoit les CC 72, 91, 94 ; à la relecture, les mouvements des knobs reviennent.
 8. Avec un EWI ou un contrôleur de souffle : MIDI 2 > EWI = VOL, VOICE LEGATO : souffle doucement puis fort : la note enfle ; EWI = V+AT et l'AT de la page MOD = CUT : le son s'éclaircit quand on souffle. Un EWI qui envoie son souffle sur le CC 7 ou le CC 11 (l'ENO M2) : règle EWICC sur ce CC (ou ALL).
 9. Un DAW ou un outil qui demande l'identité (MIDI-OX, Bome SendSX, `amidi`) reçoit la réponse ci-dessus.
+10. Une version Bluetooth, avec MENU > SYS > 2ND CORE sur OFF : mets un contrôleur BLE-MIDI en mode Bluetooth, GLO > BT = ON : STATE passe par SCAN, CONN, READY ; joue : les notes sonnent (un EWI : comme à l'étape 8). BT = OFF : la liaison s'en va, aucune note ne reste tenue.
