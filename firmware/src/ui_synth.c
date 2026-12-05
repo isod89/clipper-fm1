@@ -53,7 +53,7 @@ static const char *const N_MBRTH[] = {"OFF", "VOL", "V+AT"};
 static const char *const N_MBRCC[] = {"CC 2", "CC 7", "CC 11", "ALL"};
 #if FELUCCA_BLE
 static const char *const N_BT[] = {"OFF", "ON", "NEW"};   /* (bt_midi.c: BX_OFF BX_ON BX_NEW) */
-static const char *const N_BTST[] = {"OFF", "NOCAL", "HELD", "SCAN", "CONN", "READY", "PAIR", "NO BX", "2CORE"};
+static const char *const N_BTST[] = {"OFF", "NOCAL", "HELD", "SCAN", "CONN", "READY", "PAIR", "NO BX", "2CORE", "POWER"};
 static void bt_set(uint32_t mode);             /* (bt_midi.c) */
 static uint32_t bt_state(void);
 static uint8_t bt_mode;

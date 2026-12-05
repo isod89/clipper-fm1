@@ -12,16 +12,18 @@
  * BX is only called through its header at BX_XIP, once its magic, ABI, size, CRC and build hold (bt_bx). Nothing of
  * BX runs before BT is first switched ON; from then until power-off its two interrupts are attached. */
 #include "ble/bx.h"
+#include "fm1_power.h"
 
 #ifndef FELUCCA_BUILD_ID
 #define FELUCCA_BUILD_ID 0u
 #endif
-enum { BT_NOBX = BX_S_N, BT_2CORE, BT_ST_N };
-_Static_assert(BT_ST_N == 9, "ui_synth.c N_BTST");
+enum { BT_NOBX = BX_S_N, BT_2CORE, BT_POWER, BT_ST_N };
+_Static_assert(BT_ST_N == 10, "ui_synth.c N_BTST");
 /* bt_mode (ui_synth.c): GLO > BT, BX_OFF / BX_ON / BX_NEW (never kept) */
 static uint8_t bt_started;                      /* BX's init ran this boot (its vectors attached) */
 static uint8_t bt_kept[BX_KEPT];                /* LAST, until power-off */
 static const bx_api_t *bt_api;                  /* BX once checked, else 0 */
+static uint32_t bt_power_err;                   /* fm1_power_stock's read-back (FM1_PWR_*): the radio never started */
 
 static uint32_t bt_crc(const uint8_t *p, uint32_t n)   /* zlib's CRC-32 (storage.c's) */
 {
@@ -65,7 +67,7 @@ static uint32_t bt_state(void)
     if (!bt_bx())
         return BT_NOBX;
     if (!bt_started)
-        return BT_2CORE;
+        return bt_power_err ? BT_POWER : BT_2CORE;
     return bt_api->state();
 }
 
@@ -81,6 +83,15 @@ static void bt_set(uint32_t mode)               /* the main loop (the knob) */
         if (cpu1_state == CPU1_OK)
             return;                             /* (2CORE: never with the second core running) */
 #endif
+        if (bt_power_err)
+            return;                             /* (POWER: the supply set-up did not read back; until power-off) */
+        fm1_irq_off();
+        bt_power_err = fm1_power_stock();       /* the radio's supplies as M-VAVE's firmware sets them (fm1_power.h): without
+                                                 * them BX's scan ran on an FM-1 and received nothing. Here, not at boot: a
+                                                 * fault in it can only follow BT ON, which is OFF at every power-on */
+        fm1_irq_on();
+        if (bt_power_err)
+            return;
         fm1_guard_pc_to(BX_XIP + BX_SIZE - 1u); /* BX runs from XIP above _etext: the PC limit set at boot (fm1_guard.h,
                                                  * the app's code only) trapped its first instruction (FELUCCA CRASH vec 1,
                                                  * DBG 0x1000, PC in BX). Until power-off: the second core never resets
